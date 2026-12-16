@@ -5,9 +5,9 @@
 typedef struct {
   uint32_t revision[8];
   uint64_t available, chosen;
-  uint32_t count, first;
+  uint32_t count, first, batch_first;
 } selection;
-_Static_assert(sizeof(selection) == 56, "selection ABI");
+_Static_assert(sizeof(selection) == 64, "selection ABI");
 extern int32_t app_refresh(selection *, const uint32_t *, const uint32_t *,
                            uint32_t);
 extern int32_t app_select(selection *, uint32_t, uint32_t);
@@ -21,7 +21,11 @@ enum {
   FIRST,
   END,
   CHOSEN,
-  ELIGIBLE
+  ELIGIBLE,
+  BATCH_TURN,
+  BATCH_FIRST,
+  BATCH_END,
+  BATCH_ITEM
 };
 enum { ROOT, BATCH, DETAIL, CONFIRM, SYSTEM };
 enum {
@@ -51,6 +55,7 @@ static selection choices;
 static struct {
   uint32_t page, pos, ready, pending, receipt, redirect, system_offset;
   uint32_t readonly;
+  uint64_t displayed;
   char package[44], result[96];
   const char *notice;
 } view;
@@ -255,20 +260,27 @@ static const char *readonly_reason(void) {
   return "隐藏或排除配置异常";
 }
 static int contents(const cube_ui_v1 *u, int batch) {
-  unsigned start = app_select(&choices, FIRST, 0),
-           end = app_select(&choices, END, 0);
+  int filtered = batch && !view.readonly;
+  unsigned start = app_select(&choices, filtered ? BATCH_FIRST : FIRST, 0),
+           end = app_select(&choices, filtered ? BATCH_END : END, 0);
+  unsigned total =
+      filtered ? (unsigned)app_select(&choices, AVAILABLE, 0) : list.count;
+  view.displayed = 0;
   notice(u);
   if (view.readonly) {
     u->row(u->parent, "只读模式", readonly_reason(), 0, CUBE_ROW_INFO);
     u->row(u->parent, "刷新列表", NULL, RETRY, CUBE_ROW_PRIMARY);
   } else if (batch) {
     char summary[36];
-    uint32_t n = app_select(&choices, COUNT, 0),
-             available = app_select(&choices, AVAILABLE, 0);
-    number(append(number(append(summary, "已选"), n), " / "), available);
+    uint32_t n = app_select(&choices, COUNT, 0);
+    if (!total) {
+      info(u, "暂无可批量操作的应用");
+      return 0;
+    }
+    number(append(number(append(summary, "已选 "), n), " / "), total);
     info(u, summary);
-    if (pair(u, n && n == available ? "取消全选" : "全选", SELECT_ALL,
-             "隐藏选中", HIDE, CUBE_RIGHT_ACTIVE) ||
+    if (pair(u, n && n == total ? "取消全选" : "全选", SELECT_ALL, "隐藏选中",
+             HIDE, CUBE_RIGHT_ACTIVE) ||
         pair(u, "显示选中", SHOW, "删除选中", DELETE, 0))
       return -12;
   } else {
@@ -280,7 +292,12 @@ static int contents(const cube_ui_v1 *u, int batch) {
   u->row(u->parent, "应用列表", NULL, 0, CUBE_ROW_INFO | CUBE_ROW_HEADING);
   if (!list.count)
     info(u, "暂无已安装的应用");
-  for (unsigned i = start; i < end; i++) {
+  for (unsigned pos = start; pos < end; pos++) {
+    unsigned i =
+        filtered ? (unsigned)app_select(&choices, BATCH_ITEM, pos) : pos;
+    if (i >= list.count)
+      return -74;
+    view.displayed |= UINT64_C(1) << i;
     cube_application_v1 *e = &list.entries[i];
     int hidden = e->flags & CUBE_APP_HIDDEN,
         excluded = e->flags & CUBE_APP_EXCLUDED;
@@ -303,9 +320,8 @@ static int contents(const cube_ui_v1 *u, int batch) {
     if (cube_cards(u)->status_card(u->owner, &c))
       return -12;
   }
-  if ((start || end < list.count) &&
-      pair(u, "上一页", start ? PREVIOUS : 0, "下一页",
-           end < list.count ? NEXT : 0, 0))
+  if ((start || end < total) && pair(u, "上一页", start ? PREVIOUS : 0,
+                                     "下一页", end < total ? NEXT : 0, 0))
     return -12;
   if (!batch && !view.readonly)
     u->row(u->parent, "系统应用", "仅查看", SYSTEM_PAGE, CUBE_ROW_LINK);
@@ -449,13 +465,13 @@ static int32_t event(uint32_t page, uint32_t action) {
   int group_action = 0;
   if (page == ROOT || page == BATCH) {
     if (action == PREVIOUS || action == NEXT) {
-      app_select(&choices, TURN, action == NEXT);
+      app_select(&choices, page == BATCH && !view.readonly ? BATCH_TURN : TURN,
+                 action == NEXT);
       goto redraw;
     }
     unsigned group = action / 100, i = action % 100;
     if (group) {
-      if (i >= list.count || i < choices.first ||
-          i >= (unsigned)app_select(&choices, END, 0))
+      if (i >= list.count || !(view.displayed & (UINT64_C(1) << i)))
         return -22;
       if (page == BATCH && !view.readonly) {
         if (group != 1)

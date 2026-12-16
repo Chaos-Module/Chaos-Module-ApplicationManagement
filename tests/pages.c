@@ -129,21 +129,27 @@ int main(void) {
   assert(!event(ROOT, BATCH_PAGE) && route == BATCH);
   draw(BATCH);
   assert(statuses == 7);
-  assert(!event(BATCH, INSPECT + 1) && !choices.chosen);
+  assert(event(BATCH, INSPECT + 1) == -22 && !choices.chosen);
+  assert(event(BATCH, INSPECT + 2) == -22 && !choices.chosen);
+  assert(view.displayed == 0x1f9);
   assert(!event(BATCH, INSPECT) && !event(BATCH, NEXT));
   draw(BATCH);
-  assert(!event(BATCH, INSPECT + 7) && choices.chosen == 129);
+  assert(event(BATCH, INSPECT + 7) == -22);
+  assert(!event(BATCH, INSPECT + 9) && choices.chosen == 513);
   assert(!event(BATCH, SELECT_ALL) && app_select(&choices, COUNT, 0) == 16);
   assert(!event(BATCH, HIDE) && list.selected[0] == 0x3fff9);
   revision++;
   draw(BATCH);
   assert(!choices.chosen);
-  assert(!event(BATCH, INSPECT + 7) && !event(BATCH, DELETE) &&
+  assert(!event(BATCH, INSPECT + 9) && !event(BATCH, DELETE) &&
          route == CONFIRM);
   stale = 1;
   draw(CONFIRM);
   assert(navigation == 1 && event(CONFIRM, 30) == -13);
   stale = 0;
+  draw(ROOT);
+  assert(choices.first == 0);
+  assert(!event(ROOT, NEXT));
   draw(ROOT);
   assert(!event(ROOT, INSPECT + 7) && route == DETAIL);
   reverse = 1;
