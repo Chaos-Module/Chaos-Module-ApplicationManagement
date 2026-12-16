@@ -5,7 +5,7 @@
 #include <string.h>
 static unsigned route, calls[20], slots, rows, statuses, top, navigation;
 static int reverse, stale, revision = 1;
-static uint32_t removal;
+static uint32_t removal, bookmark, incomplete;
 static char first[96];
 static int32_t open_page(uint32_t owner, uint32_t page) {
   assert(owner == 3);
@@ -45,6 +45,8 @@ static int32_t service(uint32_t owner, uint32_t op, cube_applications_v1 *out,
     return -116;
   else if (op == CUBE_APP_UNINSTALL)
     return 1;
+  else if (op == CUBE_APP_SHOW || op == CUBE_APP_HIDE)
+    out->status = incomplete ? CUBE_APP_INCOMPLETE : 0;
   return 0;
 }
 static uint32_t row(uint32_t parent, const char *a, const char *b, uint32_t id,
@@ -97,6 +99,12 @@ static int32_t nav(uint32_t owner, uint32_t mode) {
   navigation = mode;
   return 0;
 }
+static int32_t identify(uint32_t owner, uint32_t low, uint32_t high,
+                        uint32_t offset) {
+  assert(owner == 3 && low == view.page + 1 && high == 0);
+  bookmark = offset;
+  return 0;
+}
 static cube_cards_ui_v1 ui;
 static void draw(uint32_t page) {
   slots = rows = statuses = navigation = 0;
@@ -118,12 +126,23 @@ int main(void) {
   v->file.file.directory.ui = (cube_ui_v1){sizeof(ui), 1, 3, 8, row};
   v->configure_page = layout;
   v->file.navigate = nav;
+  cube_list_ui_v1 *reading = (void *)&ui;
+  reading->identify_list = identify;
   ui.status_card = status;
   ui.styled_pair = buttons;
   ui.edition = brand;
   draw(ROOT);
   assert(statuses == 7 && top == 13);
   assert(!event(ROOT, VIS) && calls[CUBE_APP_HIDE] == 1);
+  draw(ROOT);
+  assert(!bookmark);
+  incomplete = 1;
+  assert(!event(ROOT, VIS));
+  draw(ROOT);
+  assert(bookmark == 1 && !strcmp(first, "部分更改需重启后生效"));
+  draw(ROOT);
+  assert(bookmark == 1 && !strcmp(first, "部分更改需重启后生效"));
+  incomplete = 0;
   assert(event(ROOT, VIS + 1) == -13 && event(ROOT, VIS + 10) == -22);
   assert(!event(ROOT, EXCLUDE + 2) && calls[CUBE_APP_INCLUDE] == 1);
   assert(!event(ROOT, BATCH_PAGE) && route == BATCH);
@@ -132,8 +151,12 @@ int main(void) {
   assert(event(BATCH, INSPECT + 1) == -22 && !choices.chosen);
   assert(event(BATCH, INSPECT + 2) == -22 && !choices.chosen);
   assert(view.displayed == 0x1f9);
-  assert(!event(BATCH, INSPECT) && !event(BATCH, NEXT));
+  uint32_t batch_start = bookmark;
+  assert(!event(BATCH, INSPECT));
   draw(BATCH);
+  assert(bookmark == batch_start && !event(BATCH, NEXT));
+  draw(BATCH);
+  assert(bookmark != batch_start);
   assert(event(BATCH, INSPECT + 7) == -22);
   assert(!event(BATCH, INSPECT + 9) && choices.chosen == 513);
   assert(!event(BATCH, SELECT_ALL) && app_select(&choices, COUNT, 0) == 16);

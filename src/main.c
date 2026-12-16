@@ -54,10 +54,10 @@ static cube_applications_v1 list;
 static selection choices;
 static struct {
   uint32_t page, pos, ready, pending, receipt, redirect, system_offset;
-  uint32_t readonly;
+  uint32_t readonly, position[SYSTEM + 1];
   uint64_t displayed;
   char package[44], result[96];
-  const char *notice;
+  const char *notice, *shown;
 } view;
 
 static void wipe(void *memory, size_t n) {
@@ -244,7 +244,6 @@ static void info(const cube_ui_v1 *u, const char *text) {
 static void notice(const cube_ui_v1 *u) {
   if (view.notice)
     info(u, view.notice);
-  view.notice = NULL;
 }
 static int pair(const cube_ui_v1 *u, const char *a, uint32_t id, const char *b,
                 uint32_t id2, uint32_t tone) {
@@ -404,9 +403,21 @@ static int32_t render(uint32_t page, const cube_ui_v1 *u) {
   }
   if (cube_layout(u, u->owner, 0, page == ROOT || page == BATCH ? 13 : 0))
     return -22;
+  if (view.page != page)
+    view.notice = view.shown = NULL;
   view.page = page;
   view.pending = view.receipt = view.redirect = view.ready = 0;
   int rc = query(page);
+  // A new warning must be visible even after a tap at the end of the list.
+  // Keep its bookmark during asynchronous detail-size redraws. Ordinary
+  // selection changes keep the current scroll position.
+  const cube_list_ui_v1 *reading = (const void *)u;
+  if (rc < 0 || (view.notice && view.notice != view.shown))
+    view.position[page]++;
+  view.shown = view.notice;
+  if (!reading->identify_list ||
+      reading->identify_list(u->owner, page + 1, 0, view.position[page]))
+    return -71;
   if (rc < 0) {
     u->row(u->parent, "无法读取应用列表", error(rc), RETRY, CUBE_ROW_LINK);
     return 0;
@@ -444,7 +455,7 @@ static int32_t event(uint32_t page, uint32_t action) {
   }
   if (view.page != page || view.pending)
     return -13;
-  view.notice = NULL;
+  view.notice = view.shown = NULL;
   if (action == RETRY)
     goto redraw;
   if (!view.ready)
@@ -456,6 +467,7 @@ static int32_t event(uint32_t page, uint32_t action) {
       view.system_offset -= 7;
     else
       return -22;
+    view.position[SYSTEM]++;
     goto redraw;
   }
   if (view.readonly &&
@@ -467,6 +479,7 @@ static int32_t event(uint32_t page, uint32_t action) {
     if (action == PREVIOUS || action == NEXT) {
       app_select(&choices, page == BATCH && !view.readonly ? BATCH_TURN : TURN,
                  action == NEXT);
+      view.position[page]++;
       goto redraw;
     }
     unsigned group = action / 100, i = action % 100;
@@ -481,6 +494,7 @@ static int32_t event(uint32_t page, uint32_t action) {
         goto redraw;
       }
       if (group == 1) {
+        view.position[DETAIL]++;
         for (unsigned k = 0; k < sizeof(view.package); k++)
           view.package[k] = list.entries[i].package[k];
         return host->open_page(host->owner, DETAIL);
@@ -495,10 +509,12 @@ static int32_t event(uint32_t page, uint32_t action) {
   if (page == ROOT) {
     if (action == BATCH_PAGE) {
       app_select(&choices, CLEAR, 0);
+      view.position[BATCH]++;
       return host->open_page(host->owner, BATCH);
     }
     if (action == SYSTEM_PAGE) {
       view.system_offset = 0;
+      view.position[SYSTEM]++;
       return host->open_page(host->owner, SYSTEM);
     }
     if (action == MODE)
