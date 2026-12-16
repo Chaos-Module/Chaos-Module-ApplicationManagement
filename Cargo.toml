@@ -1,0 +1,11 @@
+[package]
+name = "chaos-module-application-management"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Selection and paging model for the Chaos application management Cube"
+
+[lib]
+path = "src/lib.rs"
+
+[workspace]
