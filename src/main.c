@@ -39,6 +39,7 @@ enum {
   NEXT,
   SYSTEM_PAGE,
   RETRY,
+  RETURN_LIST,
   INSPECT = 100,
   VIS = 200,
   EXCLUDE = 300
@@ -48,7 +49,7 @@ static const cube_applications_host *api;
 static cube_applications_v1 list;
 static selection choices;
 static struct {
-  uint32_t page, pos, ready, pending, redirect, system_offset;
+  uint32_t page, pos, ready, pending, receipt, redirect, system_offset;
   char package[44], result[96];
   const char *notice;
 } view;
@@ -161,6 +162,21 @@ static uint32_t count_bits(uint32_t x) {
     n++;
   return n;
 }
+static void removal_result(void) {
+  if (list.status & CUBE_APP_CLEANUP_FAILED) {
+    view.notice = "卸载状态待核对，请刷新";
+  } else if (list.status & CUBE_APP_REMOVAL_RESULT) {
+    uint32_t done =
+        count_bits(list.succeeded[0]) + count_bits(list.succeeded[1]);
+    uint32_t unknown = count_bits(list.failed[0]) + count_bits(list.failed[1]);
+    char *p = number(append(view.result, "已卸载 "), done);
+    if (unknown)
+      number(append(p, "，未确认 "), unknown);
+    view.notice = view.result;
+  } else if (list.status & CUBE_APP_REMOVING) {
+    view.notice = "系统正在卸载";
+  }
+}
 static int query(uint32_t page) {
   list.offset = page == SYSTEM ? view.system_offset : 0;
   int rc = call(page == SYSTEM ? CUBE_APP_SYSTEM : CUBE_APP_LIST);
@@ -170,6 +186,7 @@ static int query(uint32_t page) {
     return -74;
   if (page == SYSTEM)
     return 0;
+  removal_result();
   uint32_t flags[CUBE_APP_LIMIT];
   for (uint32_t i = 0; i < list.count; i++)
     flags[i] = list.entries[i].flags;
@@ -229,6 +246,7 @@ static int pair(const cube_ui_v1 *u, const char *a, uint32_t id, const char *b,
 static int contents(const cube_ui_v1 *u, int batch) {
   unsigned start = app_select(&choices, FIRST, 0),
            end = app_select(&choices, END, 0);
+  notice(u);
   if (batch) {
     char summary[36];
     uint32_t n = app_select(&choices, COUNT, 0),
@@ -245,7 +263,6 @@ static int contents(const cube_ui_v1 *u, int batch) {
            CUBE_ROW_SWITCH | (list.deep ? CUBE_ROW_CHECKED : 0));
     u->row(u->parent, "重新应用隐藏", NULL, APPLY, CUBE_ROW_PRIMARY);
   }
-  notice(u);
   u->row(u->parent, "应用列表", NULL, 0, CUBE_ROW_INFO | CUBE_ROW_HEADING);
   if (!list.count)
     info(u, "暂无已安装的应用");
@@ -279,6 +296,7 @@ static int contents(const cube_ui_v1 *u, int batch) {
   return 0;
 }
 static int details(const cube_ui_v1 *u) {
+  notice(u);
   if (!current()) {
     view.ready = 0;
     info(u, "此应用已不在列表中");
@@ -308,7 +326,6 @@ static int details(const cube_ui_v1 *u) {
     u->row(u->parent, "卸载应用", NULL, DELETE, CUBE_ROW_LINK);
   else
     info(u, "此应用受保护");
-  notice(u);
   return 0;
 }
 static int system_apps(const cube_ui_v1 *u) {
@@ -335,6 +352,16 @@ static int32_t render(uint32_t page, const cube_ui_v1 *u) {
       view.notice = error(rc);
       view.pending = 0;
     }
+    // Reuse the confirmation route so a result cannot be scrolled off the
+    // screen by the previous list bookmark. Only the host can confirm.
+    if (view.receipt) {
+      int rc = query(ROOT);
+      info(u, rc < 0        ? error(rc)
+              : view.notice ? view.notice
+                            : "卸载状态待核对");
+      u->row(u->parent, "返回列表", NULL, RETURN_LIST, CUBE_ROW_PRIMARY);
+      return 0;
+    }
     unsigned mode = view.redirect ? 2 : 1;
     view.redirect = 0;
     return nav->navigate ? nav->navigate(u->owner, mode) : -71;
@@ -342,7 +369,7 @@ static int32_t render(uint32_t page, const cube_ui_v1 *u) {
   if (cube_layout(u, u->owner, 0, page == ROOT || page == BATCH ? 13 : 0))
     return -22;
   view.page = page;
-  view.pending = view.redirect = view.ready = 0;
+  view.pending = view.receipt = view.redirect = view.ready = 0;
   int rc = query(page);
   if (rc < 0) {
     u->row(u->parent, "无法读取应用列表", error(rc), RETRY, CUBE_ROW_LINK);
@@ -363,12 +390,19 @@ static int32_t event(uint32_t page, uint32_t action) {
   if (!host)
     return -13;
   if (page == CONFIRM) {
+    if (view.receipt && action == RETURN_LIST) {
+      view.notice = NULL;
+      view.receipt = 0;
+      view.redirect = 1;
+      host->redraw(host->owner);
+      return 0;
+    }
     if (!view.pending || action != CUBE_APP_APPROVE_ACTION)
       return -13;
     view.pending = 0;
     int rc = call(CUBE_APP_UNINSTALL);
     report(rc, CUBE_APP_UNINSTALL);
-    view.redirect = rc > 0;
+    view.receipt = rc > 0;
     host->redraw(host->owner);
     return 0;
   }

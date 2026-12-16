@@ -5,6 +5,8 @@
 #include <string.h>
 static unsigned route, calls[20], slots, rows, statuses, top, navigation;
 static int reverse, stale, revision = 1;
+static uint32_t removal;
+static char first[96];
 static int32_t open_page(uint32_t owner, uint32_t page) {
   assert(owner == 3);
   route = page;
@@ -17,6 +19,14 @@ static int32_t service(uint32_t owner, uint32_t op, cube_applications_v1 *out,
   calls[op]++;
   if (op == CUBE_APP_LIST || op == CUBE_APP_SYSTEM) {
     out->version = 1;
+    out->status = removal;
+    out->succeeded[0] = out->succeeded[1] = 0;
+    out->failed[0] = out->failed[1] = 0;
+    if (removal & CUBE_APP_REMOVAL_RESULT) {
+      out->succeeded[1] = 1u << 31;
+      out->failed[0] = 1;
+      removal = 0;
+    }
     out->revision[0] = revision;
     out->total = 18;
     out->count = op == CUBE_APP_LIST ? 18 : 7;
@@ -44,6 +54,8 @@ static uint32_t row(uint32_t parent, const char *a, const char *b, uint32_t id,
   assert(parent == 8 && a && *a);
   if (!strcmp(a, "应用大小"))
     assert(!strcmp(b, "1.5 MB"));
+  if (!rows)
+    snprintf(first, sizeof(first), "%s", a);
   slots++;
   rows++;
   return 1;
@@ -140,9 +152,20 @@ int main(void) {
   draw(CONFIRM);
   assert(event(CONFIRM, 2) == -13 && !event(CONFIRM, 30) &&
          event(CONFIRM, 30) == -13);
+  removal = CUBE_APP_REMOVING;
+  draw(CONFIRM);
+  assert(!navigation && !strcmp(first, "系统正在卸载"));
+  removal = CUBE_APP_REMOVAL_RESULT;
+  draw(CONFIRM);
+  assert(!strcmp(first, "已卸载 1，未确认 1"));
+  draw(CONFIRM);
+  assert(!strcmp(first, "已卸载 1，未确认 1"));
+  assert(event(CONFIRM, 30) == -13 && !event(CONFIRM, RETURN_LIST));
   draw(CONFIRM);
   assert(navigation == 2 && calls[CUBE_APP_UNINSTALL] == 1);
+  removal = CUBE_APP_CLEANUP_FAILED | CUBE_APP_REMOVAL_RESULT;
   draw(ROOT);
+  assert(!strcmp(first, "卸载状态待核对，请刷新"));
   assert(!event(ROOT, SYSTEM_PAGE));
   draw(SYSTEM);
   assert(!event(SYSTEM, NEXT));
