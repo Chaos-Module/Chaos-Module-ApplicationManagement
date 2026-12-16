@@ -1,0 +1,7 @@
+schema = 1
+source = "src/main.c"
+rust_model = "src/bridge.rs"
+targets = ["p67-3.101.043"]
+
+[icon]
+shared = "chaos"
