@@ -64,7 +64,9 @@ static int32_t status(uint32_t owner, const cube_status_card_v1 *c) {
   assert(owner == 3 && c->open >= INSPECT);
   if (view.page == BATCH)
     assert(!c->left_action && !c->right_action);
-  if (view.page == ROOT && c->open == INSPECT)
+  if (view.readonly)
+    assert(!c->left_action && !c->right_action && !strcmp(c->right, "只读"));
+  if (!view.readonly && view.page == ROOT && c->open == INSPECT)
     assert(c->left_action == VIS && c->right_action == EXCLUDE);
   slots += 3;
   statuses++;
@@ -171,6 +173,18 @@ int main(void) {
   assert(!event(SYSTEM, NEXT));
   draw(SYSTEM);
   assert(list.offset == 7);
+  removal = CUBE_APP_READONLY | CUBE_APP_TRUNCATED;
+  draw(ROOT);
+  assert(!strcmp(first, "只读模式") && statuses == 7);
+  assert(event(ROOT, MODE) == -13 && event(ROOT, VIS + 7) == -13);
+  assert(event(ROOT, BATCH_PAGE) == -13);
+  assert(!event(ROOT, INSPECT + choices.first) && route == DETAIL);
+  draw(DETAIL);
+  assert(rows == 4 && event(DETAIL, DELETE) == -13 &&
+         event(DETAIL, LAUNCH) == -13);
+  removal = 0;
+  draw(ROOT);
+  assert(!view.readonly && !event(ROOT, RETRY));
   assert(!deactivate() && !host && calls[CUBE_APP_DETACH] == 1 && !list.count);
   puts("application page contract passed");
 }

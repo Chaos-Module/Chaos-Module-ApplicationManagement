@@ -50,6 +50,7 @@ static cube_applications_v1 list;
 static selection choices;
 static struct {
   uint32_t page, pos, ready, pending, receipt, redirect, system_offset;
+  uint32_t readonly;
   char package[44], result[96];
   const char *notice;
 } view;
@@ -184,6 +185,7 @@ static int query(uint32_t page) {
     return rc;
   if (list.version != 1 || list.count > CUBE_APP_LIMIT)
     return -74;
+  view.readonly = list.status & CUBE_APP_READONLY ? list.status : 0;
   if (page == SYSTEM)
     return 0;
   removal_result();
@@ -243,11 +245,23 @@ static int pair(const cube_ui_v1 *u, const char *a, uint32_t id, const char *b,
                 uint32_t id2, uint32_t tone) {
   return cube_cards(u)->styled_pair(u->owner, a, id, b, id2, tone);
 }
+static const char *readonly_reason(void) {
+  if (view.readonly & CUBE_APP_TRUNCATED)
+    return "仅显示前64个应用";
+  if (view.readonly & CUBE_APP_DUPLICATE)
+    return "重复包名已合并显示";
+  if (view.readonly & CUBE_APP_OVERSIZE)
+    return "应用清单超过64 KB";
+  return "隐藏或排除配置异常";
+}
 static int contents(const cube_ui_v1 *u, int batch) {
   unsigned start = app_select(&choices, FIRST, 0),
            end = app_select(&choices, END, 0);
   notice(u);
-  if (batch) {
+  if (view.readonly) {
+    u->row(u->parent, "只读模式", readonly_reason(), 0, CUBE_ROW_INFO);
+    u->row(u->parent, "刷新列表", NULL, RETRY, CUBE_ROW_PRIMARY);
+  } else if (batch) {
     char summary[36];
     uint32_t n = app_select(&choices, COUNT, 0),
              available = app_select(&choices, AVAILABLE, 0);
@@ -270,14 +284,16 @@ static int contents(const cube_ui_v1 *u, int batch) {
     cube_application_v1 *e = &list.entries[i];
     int hidden = e->flags & CUBE_APP_HIDDEN,
         excluded = e->flags & CUBE_APP_EXCLUDED;
-    int locked = e->flags & (CUBE_APP_LOCKED | CUBE_APP_NATIVE);
+    int locked =
+        view.readonly || (e->flags & (CUBE_APP_LOCKED | CUBE_APP_NATIVE));
     int selected = batch && app_select(&choices, CHOSEN, i);
     cube_status_card_v1 c = {e->name,
                              e->package,
                              hidden ? "已隐藏" : "显示中",
-                             locked     ? "受保护"
-                             : excluded ? "已排除"
-                                        : "未排除",
+                             view.readonly ? "只读"
+                             : locked      ? "受保护"
+                             : excluded    ? "已排除"
+                                           : "未排除",
                              INSPECT + i,
                              batch || locked ? 0 : VIS + i,
                              batch || locked ? 0 : EXCLUDE + i,
@@ -291,7 +307,7 @@ static int contents(const cube_ui_v1 *u, int batch) {
       pair(u, "上一页", start ? PREVIOUS : 0, "下一页",
            end < list.count ? NEXT : 0, 0))
     return -12;
-  if (!batch)
+  if (!batch && !view.readonly)
     u->row(u->parent, "系统应用", "仅查看", SYSTEM_PAGE, CUBE_ROW_LINK);
   return 0;
 }
@@ -314,6 +330,10 @@ static int details(const cube_ui_v1 *u) {
                    : size_text(size, e->bytes),
          0, f);
   u->row(u->parent, "应用版本号", e->version[0] ? e->version : "未知", 0, f);
+  if (view.readonly) {
+    u->row(u->parent, "只读模式", readonly_reason(), 0, CUBE_ROW_INFO);
+    return 0;
+  }
   int locked = e->flags & (CUBE_APP_LOCKED | CUBE_APP_NATIVE);
   if (!locked &&
       pair(u, e->flags & CUBE_APP_HIDDEN ? "显示应用" : "隐藏应用", VISIBILITY,
@@ -422,6 +442,10 @@ static int32_t event(uint32_t page, uint32_t action) {
       return -22;
     goto redraw;
   }
+  if (view.readonly &&
+      (page == DETAIL ||
+       (action != PREVIOUS && action != NEXT && action / 100 != 1)))
+    return -13;
   int group_action = 0;
   if (page == ROOT || page == BATCH) {
     if (action == PREVIOUS || action == NEXT) {
@@ -433,7 +457,7 @@ static int32_t event(uint32_t page, uint32_t action) {
       if (i >= list.count || i < choices.first ||
           i >= (unsigned)app_select(&choices, END, 0))
         return -22;
-      if (page == BATCH) {
+      if (page == BATCH && !view.readonly) {
         if (group != 1)
           return -22;
         if (!app_select(&choices, TOGGLE, i))
