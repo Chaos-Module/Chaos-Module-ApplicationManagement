@@ -207,6 +207,10 @@ int main(void) {
   assert(!strcmp(first, "只读模式") && statuses == 7);
   assert(event(ROOT, MODE) == -13 && event(ROOT, VIS + 7) == -13);
   assert(event(ROOT, BATCH_PAGE) == -13);
+  assert(!event(ROOT, SYSTEM_PAGE) && route == SYSTEM);
+  removal = CUBE_APP_READONLY | CUBE_APP_INVALID_HIDDEN;
+  draw(ROOT);
+  assert(!strcmp(readonly_reason(), "隐藏清单异常，列表可能不完整"));
   assert(!event(ROOT, INSPECT + choices.first) && route == DETAIL);
   draw(DETAIL);
   assert(rows == 4 && event(DETAIL, DELETE) == -13 &&

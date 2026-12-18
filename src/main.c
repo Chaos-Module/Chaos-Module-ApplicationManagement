@@ -114,7 +114,7 @@ static const char *error(int rc) {
   case -116:
     return "应用列表已更新，请重新选择";
   case -74:
-    return "应用清单损坏，已停止操作";
+    return "无法验证应用数据，请刷新";
   case -75:
     return "清单超过容量，未修改";
   case -11:
@@ -250,6 +250,12 @@ static int pair(const cube_ui_v1 *u, const char *a, uint32_t id, const char *b,
   return cube_cards(u)->styled_pair(u->owner, a, id, b, id2, tone);
 }
 static const char *readonly_reason(void) {
+  if (view.readonly & CUBE_APP_INVALID_ACTIVE)
+    return "主清单异常，仅显示可核实的应用";
+  if (view.readonly & CUBE_APP_INVALID_HIDDEN)
+    return "隐藏清单异常，列表可能不完整";
+  if (view.readonly & CUBE_APP_INVALID_ROW)
+    return "部分应用记录格式不兼容";
   if (view.readonly & CUBE_APP_TRUNCATED)
     return "仅显示前64个应用";
   if (view.readonly & CUBE_APP_DUPLICATE)
@@ -290,7 +296,7 @@ static int contents(const cube_ui_v1 *u, int batch) {
   }
   u->row(u->parent, "应用列表", NULL, 0, CUBE_ROW_INFO | CUBE_ROW_HEADING);
   if (!list.count)
-    info(u, "暂无已安装的应用");
+    info(u, view.readonly ? "暂无可核实的应用" : "暂无已安装的应用");
   for (unsigned pos = start; pos < end; pos++) {
     unsigned i =
         filtered ? (unsigned)app_select(&choices, BATCH_ITEM, pos) : pos;
@@ -322,7 +328,7 @@ static int contents(const cube_ui_v1 *u, int batch) {
   if ((start || end < total) && pair(u, "上一页", start ? PREVIOUS : 0,
                                      "下一页", end < total ? NEXT : 0, 0))
     return -12;
-  if (!batch && !view.readonly)
+  if (!batch)
     u->row(u->parent, "系统应用", "仅查看", SYSTEM_PAGE, CUBE_ROW_LINK);
   return 0;
 }
@@ -472,7 +478,8 @@ static int32_t event(uint32_t page, uint32_t action) {
   }
   if (view.readonly &&
       (page == DETAIL ||
-       (action != PREVIOUS && action != NEXT && action / 100 != 1)))
+       (action != PREVIOUS && action != NEXT && action != SYSTEM_PAGE &&
+        action / 100 != 1)))
     return -13;
   int group_action = 0;
   if (page == ROOT || page == BATCH) {
