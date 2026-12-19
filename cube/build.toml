@@ -1,7 +1,7 @@
 schema = 1
 source = "src/main.c"
 rust_model = "src/bridge.rs"
-targets = ["p67-3.101.043"]
+targets = ["p67-3.101.043", "p65-3.100.031"]
 
 [icon]
 shared = "chaos"

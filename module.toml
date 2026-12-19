@@ -6,5 +6,5 @@ license = "Apache-2.0"
 entry = "cube_plugin"
 sdk_abi = 1
 host_min_size = 248
-targets = ["p67-3.101.043"]
+targets = ["p67-3.101.043", "p65-3.100.031"]
 capabilities = ["ui.cube.page_layout", "ui.cube.status_card", "applications.local"]
